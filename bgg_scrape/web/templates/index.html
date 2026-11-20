@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Барахолка × вишлист BGG — совпадения</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">BGG wishlist × VK барахолка</p>
+    <h1>Игры из вишлиста, которые всплыли в группе</h1>
+    <p class="lead">
+      Отчёт по данным <code>data/matches.json</code>. Данные обновляются при запуске
+      <code>python run.py</code>.
+    </p>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-value">{{ stats.matches }}</div>
+        <div class="stat-label">{{ stats.matches|plural('совпадение', 'совпадения', 'совпадений') }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">{{ stats.games_matched }}<span class="stat-of">/{{ stats.wishlist_total }}</span></div>
+        <div class="stat-label">игр из вишлиста найдено</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">{{ stats.buy }}</div>
+        <div class="stat-label">{{ stats.buy|plural('пост «куплю»', 'поста «куплю»', 'постов «куплю»') }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value stat-date">{{ stats.updated }}</div>
+        <div class="stat-label">обновлено</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  {% if matches %}
+  <div class="toolbar">
+    <input id="q" class="search" type="search" placeholder="Поиск: игра, город, фраза из поста…" autocomplete="off">
+    <select id="game" class="select" aria-label="Игра">
+      <option value="">Все игры</option>
+      {% for g in wishlist if g.count %}
+      <option value="{{ g.id }}">{{ g.name }}{% if g.ru_name and g.ru_name != g.name %} / {{ g.ru_name }}{% endif %} — {{ g.count }}</option>
+      {% endfor %}
+    </select>
+    <select id="sort" class="select" aria-label="Сортировка">
+      <option value="new">Сначала новые</option>
+      <option value="old">Сначала старые</option>
+    </select>
+    <label class="check">
+      <input id="hide-buy" type="checkbox">
+      <span>скрыть «куплю»</span>
+    </label>
+    <span id="counter" class="counter"></span>
+  </div>
+  {% endif %}
+
+  <section id="list" class="list">
+    {% for m in matches %}
+    <article class="card{{ ' has-more' if m.text|length > 420 else '' }}"
+             data-date="{{ m.date }}"
+             data-intent="{{ m.intent }}"
+             data-games="{{ m.game_ids|join(' ') }}"
+             data-search="{{ m.search|e }}">
+      <div class="card-top">
+        <time class="date" datetime="{{ m.date }}">{{ m.date|dt }}</time>
+        <a class="post-link" href="{{ m.url }}" target="_blank" rel="noopener">пост #{{ m.post_id }} ↗</a>
+      </div>
+
+      <div class="chips">
+        {% for name in m.games %}
+        <span class="chip">{{ name }}</span>
+        {% endfor %}
+        {% if m.intent in intent_labels %}
+        <span class="chip chip-warn">{{ intent_labels[m.intent] }}</span>
+        {% endif %}
+      </div>
+
+      <div class="text">{{ m.text|highlight(m.games) }}</div>
+
+      {% if m.text|length > 420 %}
+      <button class="more" type="button">Показать полностью</button>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+
+  <p id="nothing" class="nothing" hidden>Ничего не найдено — попробуйте другой запрос.</p>
+
+  {% if not matches %}
+  <section class="empty-state">
+    <h2>Совпадений пока нет</h2>
+    <p>Пайплайн ещё не запускался или в группе не было новых постов с играми из вишлиста.</p>
+    <pre><code>python run.py</code></pre>
+    <p>Только эта страница, без повторного сбора данных:</p>
+    <pre><code>python run.py --no-bgg --no-vk</code></pre>
+  </section>
+  {% endif %}
+
+  {% if wishlist %}
+  <details class="panel">
+    <summary>
+      Вишлист: {{ wishlist|length }} игр,
+      {{ stats.games_matched }} уже встречались в постах
+    </summary>
+    <div class="table-scroll">
+      <table class="wishlist">
+        <thead>
+          <tr>
+            <th>Игра</th>
+            <th>Русское название</th>
+            <th>Приоритет</th>
+            <th class="num">Постов</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in wishlist %}
+          <tr class="{{ 'hit' if g.count else '' }}">
+            <td>
+              {{ g.name }}
+              {% if g.wanttoplay %}<span class="badge">хочу сыграть</span>{% endif %}
+            </td>
+            <td class="muted">{{ g.ru_name or '—' }}</td>
+            <td class="muted">{{ g.priority or '—' }}</td>
+            <td class="num">{{ g.count or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
+  <p class="hint">
+    Окно данных: {{ stats.from }} — {{ stats.to }} ·
+    файл <code>data/matches.json</code> ·
+    обновить: <code>python run.py</code>
+  </p>
+</main>
+
+<footer class="footer wrap">
+  <span>Локальный отчёт, данные не покидают машину</span>
+  <span class="dot">·</span>
+  <a href="/api/matches">JSON совпадений</a>
+  <span class="dot">·</span>
+  <a href="/api/wishlist">JSON вишлиста</a>
+</footer>
+
+<script>
+(function () {
+  const cards = Array.from(document.querySelectorAll('.card'));
+  const list = document.getElementById('list');
+  const q = document.getElementById('q');
+  const gameSel = document.getElementById('game');
+  const sortSel = document.getElementById('sort');
+  const hideBuy = document.getElementById('hide-buy');
+  const counter = document.getElementById('counter');
+  const nothing = document.getElementById('nothing');
+
+  if (!cards.length) return;
+
+  const total = cards.length;
+
+  // Фильтр можно передать ссылкой: /?game=216132&sort=old&hide_buy=1
+  const params = new URLSearchParams(location.search);
+  if (params.get('q')) q.value = params.get('q');
+  if (params.get('game')) gameSel.value = params.get('game');
+  if (params.get('sort') === 'old') sortSel.value = 'old';
+  if (params.get('hide_buy') === '1') hideBuy.checked = true;
+
+  cards.forEach(function (card) {
+    const more = card.querySelector('.more');
+    if (more) {
+      more.addEventListener('click', function () {
+        const expanded = card.classList.toggle('expanded');
+        more.textContent = expanded ? 'Свернуть' : 'Показать полностью';
+      });
+    }
+  });
+
+  function apply() {
+    const query = (q.value || '').trim().toLowerCase();
+    const game = gameSel.value;
+    const hideBuys = hideBuy.checked;
+    let visible = 0;
+
+    cards.forEach(function (card) {
+      const haystack = card.dataset.search || '';
+      const games = (card.dataset.games || '').split(' ');
+      const okQuery = !query || haystack.indexOf(query) !== -1;
+      const okGame = !game || games.indexOf(game) !== -1;
+      const okIntent = !hideBuys || card.dataset.intent !== 'buy';
+      const show = okQuery && okGame && okIntent;
+      card.hidden = !show;
+      if (show) visible++;
+    });
+
+    nothing.hidden = visible !== 0;
+    counter.textContent = 'показано ' + visible + ' из ' + total;
+
+    // Сохраняем состояние фильтров в адресе, чтобы ссылкой можно было поделиться.
+    const next = new URLSearchParams();
+    if (q.value.trim()) next.set('q', q.value.trim());
+    if (gameSel.value) next.set('game', gameSel.value);
+    if (sortSel.value === 'old') next.set('sort', 'old');
+    if (hideBuy.checked) next.set('hide_buy', '1');
+    const qs = next.toString();
+    history.replaceState(null, '', qs ? location.pathname + '?' + qs : location.pathname);
+  }
+
+  function sortCards() {
+    const dir = sortSel.value === 'old' ? 1 : -1;
+    const sorted = cards.slice().sort(function (a, b) {
+      return (Number(a.dataset.date) - Number(b.dataset.date)) * dir;
+    });
+    sorted.forEach(function (card) { list.appendChild(card); });
+  }
+
+  [q, gameSel, sortSel, hideBuy].forEach(function (el) {
+    el.addEventListener('input', apply);
+    el.addEventListener('change', apply);
+  });
+  sortSel.addEventListener('change', sortCards);
+
+  apply();
+  sortCards();
+})();
+</script>
+</body>
+</html>
