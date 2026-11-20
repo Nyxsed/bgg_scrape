@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 import requests
 
@@ -26,7 +28,16 @@ from bgg_scrape.storage import load_games, load_matches, save_matches
 
 AUTH_URL = "https://oauth.vk.com/authorize"
 TOKEN_URL = "https://oauth.vk.com/access_token"
+# redirect_uri в ссылке авторизации (классический blank.html).
 REDIRECT_URI = "https://oauth.vk.com/blank.html"
+# Браузер после авторизации VK уводит на oauth.vk.ru, и обмен кода принимает
+# только тот redirect_uri, который реально был в ссылке. Поэтому при обмене
+# сначала идёт redirect_uri из вставленной ссылки, затем эти варианты:
+# .ru первым — VK сейчас канонизирует именно на него.
+EXCHANGE_REDIRECT_URIS = (
+    "https://oauth.vk.ru/blank.html",
+    "https://oauth.vk.com/blank.html",
+)
 SCOPE = "friends,photos,wall,fave,offline"
 WALL_GET_URL = "https://api.vk.com/method/wall.get"
 
@@ -36,8 +47,156 @@ PAGE_DELAY = 0.34  # защита от rate limit VK (~3 запроса в се�
 
 
 # --- Токен ---------------------------------------------------------------
-def get_token() -> str:
-    """Возвращает токен: из ``VK_ACCESS_TOKEN`` или через OAuth-вход в браузере."""
+def _extract_param(raw: str, name: str) -> str | None:
+    """Достаёт значение параметра из ссылки или строки вида ``code=...``."""
+    match = re.search(rf"(?:^|[#?&]){name}=([^&#\s]+)", raw, re.IGNORECASE)
+    return unquote(match.group(1)) if match else None
+
+
+def _redirect_from_url(raw: str) -> str:
+    """Собирает redirect_uri из ссылки, на которую VK вернул браузер."""
+    parts = urlparse(raw)
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
+
+def parse_auth_input(raw: str) -> dict[str, str]:
+    """Разбирает ввод пользователя: токен, ссылку с code или сам code.
+
+    Возвращает ``{"token": ...}`` либо ``{"code": ..., "redirect_uri": ...}``.
+    """
+    value = raw.strip().strip('"').strip("'")
+    if not value:
+        raise ValueError("пустой ввод — нужен токен или ссылка с code")
+
+    token = _extract_param(value, "access_token")
+    if token:
+        return {"token": token}
+
+    code = _extract_param(value, "code")
+    if code:
+        return {"code": code, "redirect_uri": _redirect_from_url(value)}
+
+    # Одноразовый код VK — hex-строка.
+    if re.fullmatch(r"[0-9a-fA-F]{8,}", value):
+        return {"code": value, "redirect_uri": ""}
+
+    # Готовый токен: длинная строка без пробелов (обычно начинается с vk1.).
+    if " " not in value and "://" not in value and len(value) >= 20:
+        return {"token": value}
+
+    raise ValueError(
+        "не похоже ни на токен, ни на ссылку с code. Подойдёт access_token, "
+        "ссылка вида https://oauth.vk.ru/blank.html#code=... или сам code"
+    )
+
+
+def _explain_token_error(message: str) -> str:
+    low = message.lower()
+    if "redirect_uri" in low:
+        return (
+            "VK сравнивает redirect_uri при обмене кода с тем, что был в ссылке "
+            "авторизации. Вставьте ссылку из адресной строки браузера целиком — "
+            "из неё возьмётся правильный redirect_uri. Если приложение новое "
+            "(VK ID), проверьте redirect_uri в настройках на dev.vk.com. "
+            f"Ответ VK: {message}"
+        )
+    if "code" in low or "grant" in low:
+        return (
+            "Код авторизации одноразовый и живёт около 10 минут — получите новый "
+            f"(ссылка авторизации печатается выше). Ответ VK: {message}"
+        )
+    return f"VK не выдал токен: {message}"
+
+
+def _exchange_code(code: str, redirect_uri: str) -> str:
+    """Меняет code на access_token, перебирая допустимые redirect_uri."""
+    candidates: list[str] = []
+    for uri in (redirect_uri, *EXCHANGE_REDIRECT_URIS):
+        if uri and uri not in candidates:
+            candidates.append(uri)
+
+    last_error = ""
+    for uri in candidates:
+        response = requests.get(
+            TOKEN_URL,
+            params={
+                "client_id": config.VK_CLIENT_ID,
+                "client_secret": config.VK_CLIENT_SECRET,
+                "redirect_uri": uri,
+                "code": code,
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            raise RuntimeError(f"VK вернул не JSON (HTTP {response.status_code})") from None
+
+        if "access_token" in data:
+            print(f"  Код обменян на токен (redirect_uri: {uri})")
+            return data["access_token"]
+
+        last_error = str(
+            data.get("error_description") or data.get("error") or data
+        )
+        # Другая причина — перебор redirect_uri не поможет.
+        if "redirect_uri" not in last_error.lower():
+            break
+
+    raise RuntimeError(_explain_token_error(last_error))
+
+
+def save_token_to_env(token: str) -> None:
+    """Сохраняет токен в ``.env``, чтобы не проходить OAuth каждый запуск."""
+    path = config.ENV_FILE
+    if not path.is_file():
+        print("  .env не найден — токен не сохранён (задайте VK_ACCESS_TOKEN вручную)")
+        return
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        if line.strip().startswith("VK_ACCESS_TOKEN="):
+            lines[index] = f"VK_ACCESS_TOKEN={token}"
+            break
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.extend(["# Токен, полученный через OAuth", f"VK_ACCESS_TOKEN={token}"])
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("  Токен сохранён в .env (VK_ACCESS_TOKEN)")
+
+
+def _token_from(raw_credentials: str, source: str) -> str:
+    parsed = parse_auth_input(raw_credentials)
+
+    if "token" in parsed:
+        if source != "env":
+            save_token_to_env(parsed["token"])
+        return parsed["token"]
+
+    if not config.VK_CLIENT_ID or not config.VK_CLIENT_SECRET:
+        raise RuntimeError(
+            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните .env (см. .env.example)"
+        )
+
+    token = _exchange_code(parsed["code"], parsed["redirect_uri"])
+    save_token_to_env(token)
+    return token
+
+
+def get_token(raw_credentials: str | None = None) -> str:
+    """Возвращает токен VK.
+
+    Порядок: аргумент ``--auth`` → ``VK_ACCESS_TOKEN`` из окружения →
+    интерактивный ввод. В любом месте принимается и токен, и ссылка с code,
+    и сам code.
+    """
+    if raw_credentials:
+        return _token_from(raw_credentials, "arg")
+
     if config.VK_ACCESS_TOKEN:
         print("  Использую готовый токен из VK_ACCESS_TOKEN")
         return config.VK_ACCESS_TOKEN
@@ -47,31 +206,23 @@ def get_token() -> str:
             "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните .env (см. .env.example)"
         )
 
-    print("1. Перейдите по ссылке в браузере и разрешите доступ:")
+    print("1. Откройте ссылку в браузере и разрешите доступ:")
     print(
         f"{AUTH_URL}?client_id={config.VK_CLIENT_ID}"
         f"&scope={SCOPE}&response_type=code"
         f"&redirect_uri={REDIRECT_URI}&v={config.VK_API_VERSION}"
     )
+    print("   После разрешения доступа браузер откроет пустую страницу —")
+    print("   скопируйте её адрес целиком (в нём есть #code=...) или готовый токен.")
 
-    code = input("2. Вставьте code из адресной строки: ").strip()
-    if not code:
-        raise RuntimeError("code не введён — вход отменён")
+    if not sys.stdin.isatty():
+        raise RuntimeError(
+            "нет интерактивного ввода: положите VK_ACCESS_TOKEN в .env "
+            "или передайте токен/ссылку через --auth"
+        )
 
-    response = requests.get(
-        TOKEN_URL,
-        params={
-            "client_id": config.VK_CLIENT_ID,
-            "client_secret": config.VK_CLIENT_SECRET,
-            "redirect_uri": REDIRECT_URI,
-            "code": code,
-        },
-        timeout=REQUEST_TIMEOUT,
-    )
-    data = response.json()
-    if "access_token" not in data:
-        raise RuntimeError(f"VK не выдал токен: {data.get('error_description', data)}")
-    return data["access_token"]
+    raw = input("2. Вставьте токен или ссылку с code из адресной строки: ")
+    return _token_from(raw, "prompt")
 
 
 # --- Посты -----------------------------------------------------------------
@@ -202,15 +353,24 @@ def _format_date(timestamp: int) -> str:
     return datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Точка входа шага: VK API → ``data/matches.json``."""
+    parser = argparse.ArgumentParser(
+        description="Поиск постов VK-барахолки с играми из вишлиста"
+    )
+    parser.add_argument(
+        "--auth",
+        help="токен VK, ссылка с code или сам code (иначе спросит интерактивно)",
+    )
+    args = parser.parse_args(argv)
+
     games = load_games()
     if not games:
         raise RuntimeError(
             "нет вишлиста — сначала выполните шаг 1 (python -m bgg_scrape.bgg)"
         )
 
-    token = get_token()
+    token = get_token(args.auth)
     settings = config.load_config()
     last_date = int(settings.get("last_request_date", 0) or 0)
     print(

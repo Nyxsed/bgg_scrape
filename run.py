@@ -66,6 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default=config.WEB_HOST, help="хост веб-отчёта")
     parser.add_argument("--port", type=int, default=config.WEB_PORT, help="порт веб-отчёта")
     parser.add_argument("--debug", action="store_true", help="отладка Flask")
+    parser.add_argument(
+        "--vk-auth",
+        help="токен VK, ссылка с code или сам code (иначе спросит у VK интерактивно)",
+    )
     args = parser.parse_args(argv)
 
     print("=" * 72)
@@ -85,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if not args.no_vk:
-        if not _run_step(2, "Поиск совпадений на VK-барахолке", vk.main):
+        vk_argv = ["--auth", args.vk_auth] if args.vk_auth else []
+        if not _run_step(2, "Поиск совпадений на VK-барахолке", lambda: vk.main(vk_argv)):
             print(
                 "\nПодсказка: веб-отчёт по уже собранным данным — "
                 "python run.py --no-bgg --no-vk",
