@@ -149,24 +149,14 @@ def _exchange_code(code: str, redirect_uri: str) -> str:
 
 
 def save_token_to_env(token: str) -> None:
-    """Сохраняет токен в ``.env``, чтобы не проходить OAuth каждый запуск."""
+    """Сохраняет токен в ``config/.env``, чтобы не проходить OAuth каждый запуск."""
     path = config.ENV_FILE
     if not path.is_file():
-        print("  .env не найден — токен не сохранён (задайте VK_ACCESS_TOKEN вручную)")
+        print("  config/.env не найден — токен не сохранён (задайте VK_ACCESS_TOKEN вручную)")
         return
 
-    lines = path.read_text(encoding="utf-8").splitlines()
-    for index, line in enumerate(lines):
-        if line.strip().startswith("VK_ACCESS_TOKEN="):
-            lines[index] = f"VK_ACCESS_TOKEN={token}"
-            break
-    else:
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines.extend(["# Токен, полученный через OAuth", f"VK_ACCESS_TOKEN={token}"])
-
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("  Токен сохранён в .env (VK_ACCESS_TOKEN)")
+    config.set_env_value("VK_ACCESS_TOKEN", token, "Токен, полученный через OAuth")
+    print("  Токен сохранён в config/.env (VK_ACCESS_TOKEN)")
 
 
 def _token_from(raw_credentials: str, source: str) -> str:
@@ -179,7 +169,7 @@ def _token_from(raw_credentials: str, source: str) -> str:
 
     if not config.VK_CLIENT_ID or not config.VK_CLIENT_SECRET:
         raise RuntimeError(
-            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните .env (см. .env.example)"
+            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните config/.env (см. config/.env.example)"
         )
 
     token = _exchange_code(parsed["code"], parsed["redirect_uri"])
@@ -203,7 +193,7 @@ def get_token(raw_credentials: str | None = None) -> str:
 
     if not config.VK_CLIENT_ID or not config.VK_CLIENT_SECRET:
         raise RuntimeError(
-            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните .env (см. .env.example)"
+            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните config/.env (см. config/.env.example)"
         )
 
     print("1. Откройте ссылку в браузере и разрешите доступ:")
@@ -217,7 +207,7 @@ def get_token(raw_credentials: str | None = None) -> str:
 
     if not sys.stdin.isatty():
         raise RuntimeError(
-            "нет интерактивного ввода: положите VK_ACCESS_TOKEN в .env "
+            "нет интерактивного ввода: положите VK_ACCESS_TOKEN в config/.env "
             "или передайте токен/ссылку через --auth"
         )
 
@@ -232,8 +222,7 @@ def fetch_posts(
     """Забирает посты группы новее ``last_date`` (постранично, от новых к старым).
 
     Возвращает ``(посты, complete)``. ``complete=False`` означает, что упёрлись
-    в лимит ``max_count`` и не дошли до постов старше ``last_date``: тогда
-    границу в config.yaml двигать нельзя, иначе часть постов потеряется.
+    в лимит ``max_count`` и не дошли до постов старше ``last_date``.
     """
     max_count = max_count or config.VK_MAX_POSTS
     posts: list[dict] = []
@@ -277,7 +266,7 @@ def fetch_posts(
         if offset >= max_count:
             print(
                 f"  Достигнут лимит в {max_count} постов за запуск — "
-                f"граница в config.yaml не сдвинута"
+                f"просмотрены не все новые посты"
             )
             break
 
@@ -353,6 +342,12 @@ def _format_date(timestamp: int) -> str:
     return datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M")
 
 
+def _save_request_time(settings: dict) -> None:
+    """Отмечает в config/.env время последнего успешного парсинга."""
+    settings["last_request_date"] = int(time.time())
+    config.save_config(settings)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Точка входа шага: VK API → ``data/matches.json``."""
     parser = argparse.ArgumentParser(
@@ -380,18 +375,9 @@ def main(argv: list[str] | None = None) -> int:
 
     posts, complete = fetch_posts(token, last_date)
     if not posts:
+        _save_request_time(settings)
         print("OK VK: новых постов нет")
         return 0
-
-    if complete:
-        # Дату двигаем только после успешной загрузки, иначе потеряем посты.
-        settings["last_request_date"] = max(p["date"] for p in posts)
-        config.save_config(settings)
-    else:
-        print(
-            "  Просмотрены не все посты: увеличьте VK_MAX_POSTS в .env, "
-            "если нужен более глубокий проход"
-        )
 
     found = find_matches(posts, games)
     merged = merge_matches(load_matches(), found)
@@ -402,6 +388,15 @@ def main(argv: list[str] | None = None) -> int:
         f"OK VK: просмотрено {len(posts)} новых постов, "
         f"совпадений {len(found)}, всего в базе {len(merged)}"
     )
+
+    # last_request_date — время последнего запроса, а не дата последнего поста,
+    # поэтому обновляем его после парсинга независимо от полноты прохода.
+    _save_request_time(settings)
+    if not complete:
+        print(
+            "  Просмотрены не все посты: увеличьте VK_MAX_POSTS в config/.env "
+            "для более глубокого прохода"
+        )
     return 0
 
 

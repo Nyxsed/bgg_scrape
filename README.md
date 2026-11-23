@@ -16,14 +16,15 @@
 
 ```
 run.py                     # единственная точка входа: BGG → VK → веб-отчёт
-config.yaml                # дата последнего запроса к VK API
 requirements.txt
-.env.example               # шаблон секретов (копируется в .env)
 .gitignore
 
+config/
+    .env.example           # шаблон настроек (копируется в .env)
+    .env                   # локальные секреты и LAST_REQUEST_DATE (не в git)
+
 bgg_scrape/
-    __init__.py
-    config.py              # пути, .env, config.yaml
+    config.py              # пути и чтение/запись config/.env
     storage.py             # чтение/запись data/*.json
     bgg.py                 # шаг 1: вишлист BGG
     vk.py                  # шаг 2: посты VK + поиск совпадений
@@ -35,9 +36,6 @@ bgg_scrape/
 data/
     bgg_data.json          # вишлист (генерируется)
     matches.json           # совпадения (генерируется, пополняется)
-
-docs/
-    recommendations.md     # разбор данных и рекомендации по анализу группы
 ```
 
 ## Установка
@@ -51,10 +49,10 @@ pip install -r requirements.txt
 ## Настройка
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item config/.env.example config/.env
 ```
 
-Заполнить `.env`:
+Заполнить `config/.env`:
 
 | Переменная | Что это |
 |---|---|
@@ -66,8 +64,9 @@ Copy-Item .env.example .env
 | `VK_ACCESS_TOKEN` | необязательно: готовый токен, чтобы не проходить OAuth |
 | `VK_MAX_POSTS` | лимит постов за один запуск (по умолчанию 500) |
 | `WEB_HOST`, `WEB_PORT` | адрес веб-отчёта (по умолчанию 127.0.0.1:8000) |
+| `WEB_OPEN_BROWSER` | открывать отчёт в браузере при запуске сервера (по умолчанию `1`; `0` — не открывать) |
 
-Секреты хранятся только в `.env`, в git он не попадает.
+Секреты хранятся только в `config/.env`, в git он не попадает.
 
 ## Запуск
 
@@ -79,7 +78,8 @@ python run.py --no-bgg              # обновить VK и открыть от
 python run.py --port 8080           # другой порт
 ```
 
-Отчёт открывается на <http://127.0.0.1:8000/>.
+После запуска сервера страница отчёта открывается в браузере автоматически
+(отключить можно через `WEB_OPEN_BROWSER=0`). Адрес: <http://127.0.0.1:8000/>.
 
 Отдельные шаги, если нужно:
 
@@ -109,7 +109,7 @@ python run.py
 # 2. Вставьте токен или ссылку с code из адресной строки:
 ```
 
-Без интерактивного ввода — аргументом или через `.env`:
+Без интерактивного ввода — аргументом или через `config/.env`:
 
 ```powershell
 python run.py --vk-auth "https://oauth.vk.ru/blank.html#code=c4ad2d6af91c964385"
@@ -117,8 +117,8 @@ python run.py --vk-auth "vk1.a.готовый_токен"
 python -m bgg_scrape.vk --auth "c4ad2d6af91c964385"
 ```
 
-Полученный токен автоматически сохраняется в `.env` как `VK_ACCESS_TOKEN` —
-следующие запуски пройдут без OAuth. Вручную токен тоже можно положить в `.env`:
+Полученный токен автоматически сохраняется в `config/.env` как `VK_ACCESS_TOKEN` —
+следующие запуски пройдут без OAuth. Вручную токен тоже можно положить в `config/.env`:
 
 ```
 VK_ACCESS_TOKEN=vk1.a....
@@ -142,11 +142,9 @@ VK_ACCESS_TOKEN=vk1.a....
   `access_token` из любого другого клиента.
 - **Не хочется разбираться с OAuth** — возьмите готовый токен (например, из
   приложения, которое уже авторизовано) и передайте его через `--vk-auth` или
-  `VK_ACCESS_TOKEN` в `.env`.
+  `VK_ACCESS_TOKEN` в `config/.env`.
 
 ## Веб-отчёт
-
-![Страница отчёта](docs/screenshot.png)
 
 Что есть на странице:
 
@@ -159,10 +157,10 @@ VK_ACCESS_TOKEN=vk1.a....
 
 ## Дата последнего запроса
 
-`config.yaml`:
+`config/.env`:
 
-```yaml
-last_request_date: 1780254000
+```dotenv
+LAST_REQUEST_DATE=1780254000
 ```
 
 Это unix-время в секундах — граница, начиная с которой VK отдаёт новые посты.
@@ -173,9 +171,11 @@ last_request_date: 1780254000
 python -c "from datetime import datetime, timezone, timedelta; print(int(datetime(2026, 6, 1, tzinfo=timezone(timedelta(hours=5))).timestamp()))"
 ```
 
-Пайплайн сам двигает границу после успешного прохода. Если упирается в
-`VK_MAX_POSTS` и не доходит до старых постов — граница не сдвигается, чтобы
-ничего не потерять.
+После успешного парсинга пайплайн записывает сюда текущее время запуска (unix
+секунды) — независимо от того, все посты просмотрены или упор в `VK_MAX_POSTS`.
+Если нужна более глубокая выборка за запуск, увеличьте `VK_MAX_POSTS` в
+`config/.env`. Если `LAST_REQUEST_DATE` в файле нет, она считается равной `0`
+и добавится автоматически после первого успешного парсинга.
 
 ## Как устроен поиск
 
@@ -188,7 +188,7 @@ python -c "from datetime import datetime, timezone, timedelta; print(int(datetim
 
 ## Безопасность и публикация на GitHub
 
-- В коде секретов нет: только `.env` (в `.gitignore`).
+- В коде секретов нет: только `config/.env` (в `.gitignore`).
 - ⚠️ В первом коммите (`Initial commit`) токены BGG/VK ещё лежали прямо в
   `bgg.py` и `vk.py`. Перед публикацией перевыпустите токены и либо очистите
   историю, либо публикуйте только свежую историю:
@@ -202,8 +202,3 @@ git branch -m main
 git remote add origin https://github.com/<user>/bgg_scrape.git
 git push -u origin main
 ```
-
-## Рекомендации по анализу группы
-
-Разбор текущих данных, слабых мест поиска и того, что стоит мониторить:
-[docs/recommendations.md](docs/recommendations.md).

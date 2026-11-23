@@ -1,5 +1,6 @@
-# Секреты (не коммитить!)
+# Секреты (не попадают в git)
 .env
+config/.env
 
 # Python
 __pycache__/
@@ -19,6 +20,6 @@ env/
 Thumbs.db
 desktop.ini
 
-# Локальные бэкапы выгрузок
+# Временные файлы данных
 data/*.tmp
 data/*.bak.json

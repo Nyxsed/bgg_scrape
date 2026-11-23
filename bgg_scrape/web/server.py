@@ -13,8 +13,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import socket
 import sys
+import threading
+import time
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -208,14 +213,47 @@ def create_app() -> Flask:
     return app
 
 
+def _open_browser_when_ready(host: str, port: int, url: str) -> None:
+    """Открывает отчёт в браузере, когда сервер уже слушает порт."""
+    connect_host = "127.0.0.1" if host in {"", "0.0.0.0", "::"} else host
+
+    def open_page() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((connect_host, port), timeout=0.5):
+                    break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            print(
+                "  Не удалось дождаться сервера — откройте страницу вручную",
+                file=sys.stderr,
+            )
+            return
+        try:
+            webbrowser.open(url)
+        except Exception as exc:  # noqa: BLE001 - браузер может быть не настроен
+            print(f"  Не удалось открыть браузер: {exc}", file=sys.stderr)
+
+    threading.Thread(target=open_page, daemon=True).start()
+
+
 def serve(host: str | None = None, port: int | None = None, debug: bool = False) -> None:
     """Поднимает сервер и блокирует поток до Ctrl+C."""
     host = host or config.WEB_HOST
     port = port or config.WEB_PORT
-    url = f"http://{host}:{port}/"
+    browser_host = "127.0.0.1" if host in {"", "0.0.0.0", "::"} else host
+    url = f"http://{browser_host}:{port}/"
     print(f"-> Веб-отчёт: {url}  (Ctrl+C — остановить)")
     if not config.MATCHES_FILE.is_file():
         print("  Внимание: data/matches.json ещё нет, страница будет пустой")
+    # При debug=True Flask перезапускает процесс: открываем страницу только
+    # из дочернего процесса, который действительно слушает порт.
+    if config.WEB_OPEN_BROWSER and (
+        not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true"
+    ):
+        _open_browser_when_ready(host, port, url)
     app = create_app()
     app.run(host=host, port=port, debug=debug, use_reloader=debug)
 

@@ -1,9 +1,10 @@
 """Пути проекта и настройки из окружения.
 
 Все секреты (токены, client_secret) читаются из переменных окружения или
-из файла ``.env`` в корне проекта и никогда не хранятся в коде.
+из файла ``config/.env`` и никогда не хранятся в коде.
 
-Файл ``.env`` в git не попадает — для него есть шаблон ``.env.example``.
+Файл ``config/.env`` в git не попадает — для него есть шаблон
+``config/.env.example``.
 """
 
 from __future__ import annotations
@@ -13,14 +14,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = ROOT / "config"
 DATA_DIR = ROOT / "data"
-CONFIG_FILE = ROOT / "config.yaml"
 BGG_FILE = DATA_DIR / "bgg_data.json"
 MATCHES_FILE = DATA_DIR / "matches.json"
-ENV_FILE = ROOT / ".env"
+ENV_FILE = CONFIG_DIR / ".env"
+
+LAST_REQUEST_DATE_KEY = "LAST_REQUEST_DATE"
 
 
 def _configure_console() -> None:
@@ -70,6 +71,13 @@ VK_ACCESS_TOKEN = os.getenv("VK_ACCESS_TOKEN", "")
 # --- Веб-отчёт --------------------------------------------------------------
 WEB_HOST = os.getenv("WEB_HOST", "127.0.0.1")
 WEB_PORT = int(os.getenv("WEB_PORT", "8000"))
+# Открывать страницу отчёта в браузере сразу после запуска сервера.
+WEB_OPEN_BROWSER = os.getenv("WEB_OPEN_BROWSER", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
 
 # Сколько постов VK максимум просматривать за один запуск.
 VK_MAX_POSTS = int(os.getenv("VK_MAX_POSTS", "500"))
@@ -81,17 +89,37 @@ def ensure_data_dir() -> None:
 
 
 def load_config() -> dict[str, Any]:
-    """Читает ``config.yaml`` (дата последнего запроса к VK API и пр.)."""
-    if CONFIG_FILE.is_file():
-        data = yaml.safe_load(CONFIG_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return data
-    return {"last_request_date": 0}
+    """Читает ``LAST_REQUEST_DATE`` из ``config/.env`` (граница новых постов VK)."""
+    raw = os.environ.get(LAST_REQUEST_DATE_KEY, "0")
+    try:
+        return {"last_request_date": int(raw or 0)}
+    except (TypeError, ValueError):
+        return {"last_request_date": 0}
 
 
-def save_config(config: dict[str, Any]) -> None:
-    """Сохраняет ``config.yaml``, сохраняя порядок ключей и юникод."""
-    CONFIG_FILE.write_text(
-        yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
+def set_env_value(key: str, value: str, comment: str = "") -> None:
+    """Обновляет ``KEY=value`` в ``config/.env`` или добавляет в конец файла."""
+    lines = ENV_FILE.read_text(encoding="utf-8-sig").splitlines() if ENV_FILE.is_file() else []
+    prefix = f"{key}="
+    for index, line in enumerate(lines):
+        if line.strip().startswith(prefix):
+            lines[index] = f"{key}={value}"
+            break
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        if comment:
+            lines.append(comment if comment.startswith("#") else f"# {comment}")
+        lines.append(f"{key}={value}")
+
+    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[key] = value
+
+
+def save_config(settings: dict[str, Any]) -> None:
+    """Сохраняет дату последнего запроса в ``config/.env`` как ``LAST_REQUEST_DATE``."""
+    set_env_value(
+        LAST_REQUEST_DATE_KEY,
+        str(int(settings.get("last_request_date", 0) or 0)),
+        "Дата последнего запроса к VK API (unix-секунды, обновляется автоматически)",
     )
