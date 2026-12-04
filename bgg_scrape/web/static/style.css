@@ -433,6 +433,47 @@ mark {
   opacity: 0.5;
 }
 
+/* --- Кнопка «Купи мне кофе» -------------------------------------------- */
+/* Одинакова во всех темах: latte, cream и espresso. */
+.coffee {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+  padding: 6px 14px 6px 7px;
+  border-radius: 999px;
+  background: #e9d3bb;
+  border: 1px solid rgba(75, 46, 31, 0.18);
+  color: #4b2e1f;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.coffee:hover {
+  background: #f6e9da;
+  color: #4b2e1f;
+  text-decoration: none;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+}
+
+.coffee:focus-visible {
+  outline: 2px solid #f6e9da;
+  outline-offset: 2px;
+}
+
+.coffee-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #f6e9da;
+  color: #4b2e1f;
+}
+
 @media (max-width: 760px) {
   .hero {
     padding-top: 34px;
