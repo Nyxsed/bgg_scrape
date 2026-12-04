@@ -169,7 +169,9 @@ def _token_from(raw_credentials: str, source: str) -> str:
 
     if not config.VK_CLIENT_ID or not config.VK_CLIENT_SECRET:
         raise RuntimeError(
-            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните config/.env (см. config/.env.example)"
+            "не задан VK_SERVICE_TOKEN (или VK_ACCESS_TOKEN / VK_CLIENT_ID + "
+            "VK_CLIENT_SECRET для OAuth) — заполните config/.env "
+            "(см. config/.env.example)"
         )
 
     token = _exchange_code(parsed["code"], parsed["redirect_uri"])
@@ -180,7 +182,7 @@ def _token_from(raw_credentials: str, source: str) -> str:
 def get_token(raw_credentials: str | None = None) -> str:
     """Возвращает токен VK.
 
-    Порядок: аргумент ``--auth`` → ``VK_ACCESS_TOKEN`` из окружения →
+    Порядок: аргумент ``--auth`` → ``VK_ACCESS_TOKEN`` → ``VK_SERVICE_TOKEN`` →
     интерактивный ввод. В любом месте принимается и токен, и ссылка с code,
     и сам code.
     """
@@ -191,9 +193,15 @@ def get_token(raw_credentials: str | None = None) -> str:
         print("  Использую готовый токен из VK_ACCESS_TOKEN")
         return config.VK_ACCESS_TOKEN
 
+    if config.VK_SERVICE_TOKEN:
+        print("  Использую сервисный ключ из VK_SERVICE_TOKEN")
+        return config.VK_SERVICE_TOKEN
+
     if not config.VK_CLIENT_ID or not config.VK_CLIENT_SECRET:
         raise RuntimeError(
-            "не заданы VK_CLIENT_ID и VK_CLIENT_SECRET — заполните config/.env (см. config/.env.example)"
+            "не задан VK_SERVICE_TOKEN (или VK_ACCESS_TOKEN / VK_CLIENT_ID + "
+            "VK_CLIENT_SECRET для OAuth) — заполните config/.env "
+            "(см. config/.env.example)"
         )
 
     print("1. Откройте ссылку в браузере и разрешите доступ:")

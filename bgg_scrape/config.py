@@ -67,6 +67,9 @@ VK_OWNER_ID = int(os.getenv("VK_OWNER_ID", "0") or 0)
 VK_API_VERSION = os.getenv("VK_API_VERSION", "5.131")
 # Если задан — OAuth-вход не потребуется, скрипт возьмёт готовый токен.
 VK_ACCESS_TOKEN = os.getenv("VK_ACCESS_TOKEN", "")
+# Сервисный ключ приложения: не истекает, но видит только публичные данные.
+# Для wall.get публичной группы его достаточно.
+VK_SERVICE_TOKEN = os.getenv("VK_SERVICE_TOKEN", "")
 
 # --- Веб-отчёт --------------------------------------------------------------
 WEB_HOST = os.getenv("WEB_HOST", "127.0.0.1")
