@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # Позволяет запускать файл напрямую: python bgg_scrape/bgg.py
 if __package__ in (None, ""):
@@ -32,6 +34,7 @@ WISHLIST_PRIORITIES = ("1", "2", "4")
 
 REQUEST_TIMEOUT = 30
 REQUEST_DELAY = 0.5  # пауза между запросами к BGG, чтобы не ловить 429/202
+USER_AGENT = "bgg_scrape/1.0 (+https://github.com/Nyxsed/bgg_scrape)"
 
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 # Украинские и белорусские буквы: такие альтернативные названия нам не нужны.
@@ -39,9 +42,31 @@ NON_RUSSIAN = re.compile(r"[ґєіїў]", re.IGNORECASE)
 
 
 def _headers() -> dict[str, str]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/xml"}
     if config.BGG_TOKEN:
-        return {"Authorization": f"Bearer {config.BGG_TOKEN}"}
-    return {}
+        headers["Authorization"] = f"Bearer {config.BGG_TOKEN}"
+    return headers
+
+
+def _build_session() -> requests.Session:
+    """Сессия с ретраями: BGG периодически рвёт соединение или отдаёт 5xx/429."""
+    retry = Retry(
+        total=5,
+        connect=5,
+        read=5,
+        status=5,
+        backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+        raise_on_status=False,
+    )
+    session = requests.Session()
+    session.headers.update(_headers())
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
+SESSION = _build_session()
 
 
 def fetch_collection(username: str, retries: int = 5, delay: int = 3) -> list[dict]:
@@ -50,7 +75,10 @@ def fetch_collection(username: str, retries: int = 5, delay: int = 3) -> list[di
 
     response = None
     for attempt in range(1, retries + 1):
-        response = requests.get(url, headers=_headers(), timeout=REQUEST_TIMEOUT)
+        try:
+            response = SESSION.get(url, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as exc:
+            raise RuntimeError(f"Не удалось подключиться к BGG: {exc}") from exc
         if response.status_code == 200:
             break
         if response.status_code == 202:
@@ -97,9 +125,11 @@ def fetch_collection(username: str, retries: int = 5, delay: int = 3) -> list[di
 
 def fetch_ru_name(game_id: str) -> str | None:
     """Ищет русское название игры среди альтернативных имён на BGG."""
-    response = requests.get(
-        THING_URL.format(game_id=game_id), headers=_headers(), timeout=REQUEST_TIMEOUT
-    )
+    try:
+        response = SESSION.get(THING_URL.format(game_id=game_id), timeout=REQUEST_TIMEOUT)
+    except requests.RequestException:
+        # Один сбойный запрос не должен ронять весь вишлист.
+        return None
     if response.status_code != 200:
         return None
 
