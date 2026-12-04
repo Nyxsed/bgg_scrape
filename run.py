@@ -3,7 +3,8 @@
 
 Порядок работы:
 
-1. ``bgg_scrape.bgg``  — выгружает вишлист с BoardGameGeek в ``data/bgg_data.json``;
+1. ``bgg_scrape.bgg``  — очищает ``data/bgg_data.json`` и ``data/matches.json``,
+   затем выгружает вишлист с BoardGameGeek в ``data/bgg_data.json``;
 2. ``bgg_scrape.vk``   — ищет новые посты барахолки с играми из вишлиста
    и дописывает совпадения в ``data/matches.json``;
 3. ``bgg_scrape.web.server`` — поднимает локальный веб-отчёт по совпадениям.
@@ -80,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("все шаги отключены — нечего делать")
 
     if not args.no_bgg:
-        if not _run_step(1, "Вишлист BGG", bgg.main):
+        if not _run_step(1, "Очистка данных + вишлист BGG", bgg.main):
             print(
                 "\nПодсказка: веб-отчёт по уже собранным данным — "
                 "python run.py --no-bgg --no-vk",

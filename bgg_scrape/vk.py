@@ -254,11 +254,16 @@ def fetch_posts(
             complete = True
             break
 
-        fresh = [p for p in items if p.get("date", 0) > last_date]
-        posts.extend(fresh)
+        # Посты идут от новых к старым — сразу пропускаем старые
+        for p in items:
+            if p.get("date", 0) <= last_date:
+                # Нашли пост не новее last_request_date — вся страница устарела
+                complete = True
+                break
+            posts.append(p)
 
-        # Посты идут от новых к старым: встретили старый — дальше смысла нет.
-        if len(fresh) < len(items) or len(items) < PAGE_SIZE:
+        # Если дошли до конца страницы или нашли старый пост
+        if len(items) < PAGE_SIZE or any(p.get("date", 0) <= last_date for p in items):
             complete = True
             break
 

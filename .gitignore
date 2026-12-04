@@ -20,6 +20,11 @@ env/
 Thumbs.db
 desktop.ini
 
+# Сгенерированные данные (личный вишлист и совпадения)
+data/*.json
+bgg_data.json
+matches.json
+
 # Временные файлы данных
 data/*.tmp
 data/*.bak.json

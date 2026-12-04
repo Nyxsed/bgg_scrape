@@ -1,5 +1,6 @@
 """Шаг 1: выгрузка вишлиста с BoardGameGeek.
 
+Перед парсингом всегда очищает ``data/bgg_data.json`` и ``data/matches.json``.
 Берёт коллекцию пользователя ``BGG_USERNAME`` и оставляет игры, которые
 попали в вишлист с приоритетом 1/2/4 или отмечены «хочу сыграть».
 Результат — ``data/bgg_data.json``.
@@ -20,6 +21,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bgg_scrape import config
+from bgg_scrape.clean_data import clean as clean_data
 from bgg_scrape.storage import save_games
 
 COLLECTION_URL = "https://boardgamegeek.com/xmlapi/collection/{username}"
@@ -117,7 +119,8 @@ def fetch_ru_name(game_id: str) -> str | None:
 
 
 def main() -> int:
-    """Точка входа шага: скачивает вишлист и пишет ``data/bgg_data.json``."""
+    """Точка входа шага: очищает старые данные, скачивает вишлист и пишет его."""
+    clean_data()
     print(f"-> BGG: коллекция пользователя «{config.BGG_USERNAME}»")
     games = fetch_collection(config.BGG_USERNAME)
     save_games(games)

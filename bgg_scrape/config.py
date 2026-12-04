@@ -57,13 +57,13 @@ def _load_dotenv(path: Path = ENV_FILE) -> None:
 _load_dotenv()
 
 # --- BGG -------------------------------------------------------------------
-BGG_USERNAME = os.getenv("BGG_USERNAME", "simakover")
+BGG_USERNAME = os.getenv("BGG_USERNAME", "")
 BGG_TOKEN = os.getenv("BGG_TOKEN", "")
 
 # --- VK --------------------------------------------------------------------
-VK_CLIENT_ID = os.getenv("VK_CLIENT_ID", "7867126")
+VK_CLIENT_ID = os.getenv("VK_CLIENT_ID", "")
 VK_CLIENT_SECRET = os.getenv("VK_CLIENT_SECRET", "")
-VK_OWNER_ID = int(os.getenv("VK_OWNER_ID", "-114967596"))
+VK_OWNER_ID = int(os.getenv("VK_OWNER_ID", "0") or 0)
 VK_API_VERSION = os.getenv("VK_API_VERSION", "5.131")
 # Если задан — OAuth-вход не потребуется, скрипт возьмёт готовый токен.
 VK_ACCESS_TOKEN = os.getenv("VK_ACCESS_TOKEN", "")
